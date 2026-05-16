@@ -11,7 +11,7 @@
 -- │ Tiêu chí        │ Bullet                   │ LaserBeam                 │
 -- ├─────────────────┼──────────────────────────┼───────────────────────────┤
 -- │ Di chuyển       │ Bay từ A → B             │ Đứng yên, gắn với Boss    │
--- │ Tốc độ (speed)  │ Có (vd: 300 px/s)        │ = 0 (không dùng)         │
+-- │ Tốc độ (speed)  │ Có (vd: 300 px/s)        │ = 0 (không dùng)          │
 -- │ Gây sát thương  │ Khi va chạm (1 lần)      │ Liên tục khi "firing"     │
 -- │ Vòng đời        │ Bay ra ngoài → isDead    │ Đếm ngược timer → isDead  │
 -- │ Hình dạng       │ Hình tròn                │ Hình chữ nhật dài         │
@@ -22,9 +22,9 @@
 --   [Tạo ra]
 --       │
 --       ▼
---   ┌───────────────┐   telegraphDuration hết   ┌─────────────┐   activeDuration hết
+--   ┌───────────────┐   telegraphDuration hết    ┌─────────────┐   activeDuration hết
 --   │ "telegraphing"│ ─────────────────────────→ │  "firing"   │ ──────────────────→ isDead = true
---   │  (Cảnh báo)   │                            │  (Bắn thật)│
+--   │  (Cảnh báo)   │                            │  (Bắn thật) │
 --   │ Tia mờ nháy   │                            │ Laser sáng  │
 --   └───────────────┘                            └─────────────┘
 --

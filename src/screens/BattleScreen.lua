@@ -33,6 +33,7 @@
 -- ============================================================
 
 local Gamestate = require 'libs.hump.gamestate'
+local ScreenShake = require 'src.effects.ScreenShake'
 
 local CombatManager  = require 'src.systems.combat.CombatManager'
 local CombatRenderer = require 'src.systems.render.CombatRenderer'
@@ -101,9 +102,9 @@ function BattleScreen:enter(prev, params)
         self._pendingScreen = "defeat"
     end)
 
-    -- PlayerHit: screen shake nhẹ (khi có camera system)
+    -- PlayerHit: screen shake
     self.cm:onPlayerHit(function(damage)
-        -- TODO: self.camera:shake(2, 0.1) khi tích hợp camera
+        ScreenShake:shake(2, 0.12)
     end)
 
     -- Graze: SFX (khi có AudioManager)
@@ -145,6 +146,7 @@ function BattleScreen:update(dt)
 
     -- ── Cập nhật toàn bộ combat logic ────────────────────────
     self.cm:update(dt)
+    ScreenShake:update(dt)
 
     -- ── Cập nhật DebugUI FPS counter ─────────────────────────
     self.debugUI:update(dt)
@@ -163,11 +165,13 @@ end
 -- ────────────────────────────────────────────────────────────
 
 function BattleScreen:draw()
-    -- Layer game: Boss → Bullets → Player → HUD → BossBar
+    -- Layer game: Boss → Bullets → Player → HUD → BossBar (Rung màn hình khi bị shake)
+    ScreenShake:apply()
     self.renderer:draw(self.cm)
+    ScreenShake:unapply()
 
     -- Layer debug: overlay kỹ thuật (FPS, stats, hints)
-    -- Vẽ SAU renderer để đè lên trên cùng
+    -- Vẽ SAU renderer để đè lên trên cùng và KHÔNG bị shake
     self.debugUI:draw(self.cm)
 
     -- Overlay khi battle kết thúc (fade text)
@@ -201,10 +205,7 @@ function BattleScreen:keypressed(key)
 end
 
 function BattleScreen:keyreleased(key)
-    -- Relay keyreleased xuống player (charge release, v.v.)
-    if self.player and self.player.keyreleased then
-        self.player:keyreleased(key)
-    end
+    self.cm:keyreleased(key)
 end
 
 -- ────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@
 
 local class  = require 'libs.middleclass.middleclass'
 local Entity = require 'src.entities.base.Entity'
+local StatusEffects = require 'src.systems.combat.StatusEffects'
 
 local Actor = class('Actor', Entity)
 
@@ -65,48 +66,77 @@ function Actor:initialize(x, y, maxHp, config)
     self._blinkTimer    = 0
     self._blinkInterval = 0.08   -- giây mỗi lần nháy
     self._blinkVisible  = true
+
+    -- ── Status Effects Component ─────────────────────────────
+    self.statusEffects = StatusEffects()
 end
 
--- ────────────────────────────────────────────────────────────
---  UPDATE
--- ────────────────────────────────────────────────────────────
-
----@param dt number
+--- Hàm xử lý logic theo thời gian thực của Actor, gọi liên tục mỗi khung hình.
+---@param dt number Delta time (giây) - khoảng thời gian trôi qua từ frame trước.
+--- Giống như trong Python (Pygame/Arcade), việc nhân/trừ dt giúp game chạy ổn định trên mọi máy.
 function Actor:update(dt)
+    
+    -- ==========================================
+    -- 1. KIỂM TRA TRẠNG THÁI HOẠT ĐỘNG (Guard clause)
+    -- ==========================================
+    -- Nếu nhân vật bị vô hiệu hóa (game pause, đóng băng...), dừng tính toán và thoát ngay.
     if not self.isActive then return end
 
-    -- Đếm ngược i-frames
+    -- Cập nhật hiệu ứng trạng thái (buff/debuff)
+    self.statusEffects:update(dt, self)
+
+    -- ==========================================
+    -- 2 & 3. XỬ LÝ BẤT TỬ (I-frames) VÀ HIỆU ỨNG NHẤP NHÁY
+    -- ==========================================
     if self.isInvincible then
+        
+        -- ĐẾM NGƯỢC THỜI GIAN BẤT TỬ
         if self._iFramesTimer > 0 then
+            -- Trừ dần thời gian bất tử còn lại dựa trên delta time
             self._iFramesTimer = self._iFramesTimer - dt
+            
+            -- Hết thời gian bất tử: Tắt trạng thái
             if self._iFramesTimer <= 0 then
                 self._iFramesTimer = 0
                 self.isInvincible  = false
             end
         else
-            -- Trường hợp isInvincible được set true thủ công nhưng timer = 0
-            -- Reset ngay để tránh bất tử vĩnh viễn
+            -- BẪY AN TOÀN (Failsafe): 
+            -- Xử lý ngoại lệ nếu bật bất tử (VD: cutscene) mà quên gán timer = 0.
+            -- Phải tắt ngay lập tức để tránh lỗi nhân vật "bất tử vĩnh viễn".
             self.isInvincible = false
         end
 
-        -- Blink logic (nháy khi đang thực sự có i-frames)
+        -- HIỆU ỨNG NHẤP NHÁY (Blink logic)
+        -- Tạo hiệu ứng chớp tắt liên tục báo hiệu nhân vật đang bất tử
         if self.isInvincible then
+            -- Cộng dồn thời gian vào timer nhấp nháy
             self._blinkTimer = self._blinkTimer + dt
+            
+            -- Cứ mỗi khoảng _blinkInterval (VD: 0.08s), đảo ngược trạng thái hiển thị
             if self._blinkTimer >= self._blinkInterval then
                 self._blinkTimer   = self._blinkTimer - self._blinkInterval
-                self._blinkVisible = not self._blinkVisible
+                self._blinkVisible = not self._blinkVisible -- Hàm draw() sẽ đọc biến này
             end
         else
+            -- Vừa mất trạng thái bất tử ở logic trên, ép hiển thị lại bình thường
             self._blinkVisible = true
         end
     else
+        -- Trạng thái bình thường (không bất tử): Luôn hiển thị, reset timer
         self._blinkVisible = true
         self._iFramesTimer = 0
     end
 
-    -- Death delay countdown
+    -- ==========================================
+    -- 4. XỬ LÝ ĐỘ TRỄ KHI CHẾT (Death delay countdown)
+    -- ==========================================
+    -- Tránh việc chết biến mất ngay lập tức, chừa thời gian chạy animation/âm thanh gục ngã
     if self.state == "dying" then
+        -- Bắt đầu cộng dồn thời gian từ lúc gục ngã
         self._deathTimer = self._deathTimer + dt
+        
+        -- Đủ thời gian chờ (deathDelay) thì mới thực sự xóa dữ liệu khỏi bộ nhớ
         if self._deathTimer >= self.deathDelay then
             self:_completeDeath()
         end
@@ -123,39 +153,53 @@ end
 ---@param options   table?          { ignoreDefense=bool, ignoreIFrames=bool, silent=bool }
 ---@return number                   Damage thực tế đã áp dụng (0 nếu blocked)
 function Actor:takeDamage(amount, options)
-    -- Không nhận damage nếu đã chết
+    
+    -- 1. Nếu đã chết (hoặc đang gục ngã) thì chặn mọi sát thương cào thêm
     if self.isDead then return 0 end
 
+    -- Khởi tạo bảng options rỗng nếu không được truyền vào (tránh lỗi nil/Null)
     local opts = options or {}
 
-    -- Kiểm tra i-frames
+    -- 2. Kiểm tra bất tử. Nếu đang bất tử VÀ đòn tấn công không có thuộc tính xuyên bất tử -> né đòn
     if self.isInvincible and not opts.ignoreIFrames then return 0 end
 
-    -- Tính damage sau defense
+    -- 3. TÍNH TOÁN GIÁP (Sát thương sau phòng thủ)
     local finalDamage = amount
+    -- Nếu đòn đánh không phải là "sát thương chuẩn" (True damage)
     if not opts.ignoreDefense then
+        -- Trừ giáp, dùng math.max để đảm bảo sát thương không bị âm (tránh biến đòn đánh thành hồi máu)
         finalDamage = math.max(0, amount - self.defense)
     end
+
+    -- Hấp thụ sát thương bằng khiên (shield) nếu có
+    finalDamage = self.statusEffects:absorbDamage(finalDamage)
+
+    -- Nếu giáp quá dày hoặc khiên chặn hết sát thương -> không có gì xảy ra
     if finalDamage <= 0 then return 0 end
 
-    -- Trừ HP
+    -- 4. TRỪ MÁU
+    -- Ép giới hạn dưới của HP là 0, không cho máu rớt xuống âm
     self.hp = math.max(0, self.hp - finalDamage)
 
-    -- Hook: Subclass override để thêm visual/sound/feedback
+    -- 5. HIỆU ỨNG TRỰC QUAN
+    -- Nếu không phải là sát thương ngầm (VD: trúng độc), gọi hook để phát âm thanh/đổ máu
     if not opts.silent then
         self:onDamaged(finalDamage)
     end
 
-    -- Kích hoạt i-frames (nếu được cấu hình)
+    -- 6. KÍCH HOẠT I-FRAMES
+    -- Cho nhân vật một khoảng thời gian bất tử ngắn sau khi bị thương để thở
     if self.iFramesDuration > 0 then
         self:_startIFrames()
     end
 
-    -- Kiểm tra chết
+    -- 7. KIỂM TRA CHẾT
     if self.hp <= 0 then
         self:_triggerDeath()
     end
 
+    -- 8. TRẢ VỀ KẾT QUẢ
+    -- Dùng con số này để hiển thị text sát thương nảy lên (Floating Text) hoặc tính % hút máu
     return finalDamage
 end
 
@@ -165,20 +209,40 @@ end
 ---@return number         Lượng HP thực sự đã hồi
 function Actor:heal(amount, options)
     if self.isDead then return 0 end
+
     local opts    = options or {}
+    -- Nếu cho phép overheal (như tạo khiên máu), trần máu (cap) = maxHp x 2. Nếu không, trần là maxHp.
     local cap     = opts.overheal and (self.maxHp * 2) or self.maxHp
-    local before  = self.hp
+    local before  = self.hp -- Lưu lại máu trước khi hồi
+    -- Cộng máu, nhưng dùng math.min để đảm bảo máu mới không vượt qua cái trần (cap) vừa thiết lập
     self.hp       = math.min(cap, self.hp + amount)
-    local healed  = self.hp - before
+    local healed  = self.hp - before -- Tính ra lượng máu thực tế đã thay đổi
+    -- Nếu thực sự có máu được bơm vào, gọi hook để phát hiệu ứng (hào quang xanh, tiếng ting ting...)
     if healed > 0 then self:onHealed(healed) end
     return healed
 end
 
---- Đặt HP về một giá trị cụ thể (không qua damage pipeline).
+-- ────────────────────────────────────────────────────────────
+--  STATUS EFFECTS HELPERS
+-- ────────────────────────────────────────────────────────────
+
+function Actor:applyEffect(name, params)
+    return self.statusEffects:apply(name, params)
+end
+
+function Actor:hasEffect(name)
+    return self.statusEffects:has(name)
+end
+
+--- Đặt HP về một giá trị cụ thể (Ghi đè trực tiếp, không qua các bước tính giáp/bất tử).
+--- Thường dùng để set máu lúc khởi tạo boss, hoặc event hồi sinh.
 ---@param value number
 function Actor:setHp(value)
+    -- Lập trình phòng thủ: Dùng math.clamp nếu engine có hỗ trợ. 
+    -- Nếu không có, dự phòng bằng cách lồng math.max và math.min để giới hạn value nằm giữa [0, maxHp]
     self.hp = math.clamp and math.clamp(value, 0, self.maxHp)
-                          or math.max(0, math.min(self.maxHp, value))
+                          or math.max(0, math.min(self.maxHp, value))                
+    -- Nếu set máu về 0 (hoặc thấp hơn) mà nhân vật chưa bị đánh dấu chết -> ép chết ngay.
     if self.hp <= 0 and not self.isDead then
         self:_triggerDeath()
     end

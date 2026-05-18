@@ -139,7 +139,7 @@ function BulletPatterns.cone(manager, x, y, targetX, targetY, count, spreadAngle
 
     -- [1] Tính góc trung tâm (baseAngle): góc từ Boss nhắm thẳng vào player
     --     math.atan trả về góc dựa trên tọa độ tương đối (dy, dx)
-    local baseAngle = math.atan(targetY - y, targetX - x)
+    local baseAngle = math.atan2(targetY - y, targetX - x)
 
     -- [2] Tính góc bắt đầu của viên đạn ngoài cùng bên TRÁI chùm
     --     Chúng ta đặt viên đầu ở nửa bên trái, rồi trải đều sang phải
@@ -161,50 +161,189 @@ function BulletPatterns.cone(manager, x, y, targetX, targetY, count, spreadAngle
     end
 end
 
+-- ============================================================
+-- HELPER NỘI BỘ: _applyBounce
+-- ============================================================
+-- Gắn logic nảy tường vào một viên đạn bất kỳ.
+-- Dùng kỹ thuật Wrapping: lưu hàm update gốc, ghi đè bằng hàm
+-- mới có thêm vòng đời (lifetime) và phản xạ tường (bouncing).
+--
+-- Quy ước tên bắt đầu bằng _ = hàm nội bộ, KHÔNG gọi từ ngoài BulletPatterns.
+--
+-- Tham số props hỗ trợ:
+--   bounceCount : số lần nảy tối đa           (mặc định 3)
+--   lifetime    : thời gian sống (giây)        (mặc định 6.0)
+--   restitution : hệ số giữ tốc độ sau nảy     (mặc định 1.0)
+--   screenW/H   : kích thước vùng nảy (pixel)  (mặc định 800/600)
+-- ============================================================
+local function _applyBounce(bullet, props)
+    bullet.bounceLeft  = props.bounceCount or 3
+    bullet.lifetime    = props.lifetime    or 6.0
+    bullet.restitution = props.restitution or 1.0
+    bullet.screenW     = props.screenW     or 800
+    bullet.screenH     = props.screenH     or 600
+
+    -- [QUAN TRỌNG] Vô hiệu hóa checkOutOfBounds của Projectile.
+    -- Nếu để nguyên, Projectile sẽ hủy đạn ngay khi vượt biên,
+    -- trước khi code nảy tường bên dưới kịp đảo góc và kéo đạn trở lại.
+    bullet.checkOutOfBounds = function() end
+
+    local originalUpdate = bullet.update
+
+    bullet.update = function(self, dt)
+        -- Bảo vệ: nếu đạn đã bị hủy từ frame trước, không xử lý tiếp.
+        -- Tránh trường hợp manager chưa kịp xóa mà update vẫn được gọi.
+        if self.isDead then return end
+
+        -- BƯỚC 1: VÒNG ĐỜI
+        self.lifetime = self.lifetime - dt
+        if self.lifetime <= 0 then
+            self:destroy()
+            return
+        end
+
+        -- BƯỚC 2: LOGIC GỐC (delay, gia tốc, di chuyển)
+        originalUpdate(self, dt)
+
+        -- Kiểm tra lần nữa sau originalUpdate: nếu có lý do nào khác
+        -- khiến đạn bị hủy bên trong originalUpdate thì dừng lại.
+        if self.isDead then return end
+
+        -- BƯỚC 3: PHÁT HIỆN NẢY TƯỜNG
+        local bounced = false
+
+        if self.x < 0 then
+            self.x     = math.abs(self.x)   -- An toàn hơn -self.x khi x = -0
+            self.angle = math.pi - self.angle
+            bounced    = true
+        elseif self.x > self.screenW then
+            self.x     = 2 * self.screenW - self.x
+            self.angle = math.pi - self.angle
+            bounced    = true
+        end
+
+        if self.y < 0 then
+            self.y     = math.abs(self.y)
+            self.angle = -self.angle
+            bounced    = true
+        elseif self.y > self.screenH then
+            self.y     = 2 * self.screenH - self.y
+            self.angle = -self.angle
+            bounced    = true
+        end
+
+        -- BƯỚC 4: HẬU XỬ LÝ KHI ĐẠN NẢY
+        if bounced then
+            -- [SỬA LỖI CRASH] Kiểm tra nan/inf trước khi chuẩn hóa.
+            -- Nếu góc không hợp lệ (nan hoặc inf), reset về 0 thay vì
+            -- để vòng while chạy vô hạn → đây là nguyên nhân shutdown màn hình.
+            if self.angle ~= self.angle or   -- nan: giá trị không bằng chính nó
+               self.angle == math.huge or    -- +inf
+               self.angle == -math.huge then -- -inf
+                self.angle = 0
+            else
+                -- Chuẩn hóa an toàn: góc hợp lệ mới chạy vào đây
+                while self.angle >  math.pi do self.angle = self.angle - 2 * math.pi end
+                while self.angle < -math.pi do self.angle = self.angle + 2 * math.pi end
+            end
+
+            self.speed      = self.speed * self.restitution
+            self.bounceLeft = self.bounceLeft - 1
+            if self.bounceLeft <= 0 then
+                self:destroy()
+            end
+        end
+    end
+end
+
 
 -- ============================================================
--- 3. SCATTER – Bắn rải rác ngẫu nhiên (hỗn loạn)
+-- 3. SCATTER – Bắn rải rác ngẫu nhiên, tùy chọn nảy tường
 -- ============================================================
--- DÙNG CHO: Boss Bouncing Star (Phase 1)
--- HÌNH DUNG: Như bắn đạn ghém – mỗi viên bay theo hướng khác nhau
---            trong một vùng nửa dưới màn hình (hướng xuống dưới là chính)
+-- HÌNH DUNG: Như bắn đạn ghém – mỗi viên bay theo hướng ngẫu nhiên
+--            chủ yếu hướng xuống dưới.
+--
+-- TÍNH NĂNG NẢY TƯỜNG (tùy chọn):
+--   Không truyền bounceCount → đạn bay bình thường, ra màn hình là mất.
+--   Truyền bounceCount = N   → đạn tự động nảy N lần trước khi biến mất.
+--
+-- TOÁN HỌC – Công thức góc ngẫu nhiên hướng xuống:
+--   randomAngle = math.random() × π + (π/2 − 0.5)
+--
+--   math.random() ∈ [0, 1)
+--   × π           → kéo dài thành [0, π]  (nửa dưới vòng tròn đơn vị)
+--   + π/2 − 0.5   → dịch vùng góc về phía thẳng xuống (≈ 90° trong hệ Y-down)
+--   Kết quả: đạn rải theo cung hướng xuống, lệch trái/phải ngẫu nhiên
 --
 -- THAM SỐ:
---   count            : Số viên đạn bắn ra
---   speedMin/speedMax: Khoảng tốc độ ngẫu nhiên (mỗi viên có tốc độ khác nhau)
---
--- TOÁN HỌC & HÀM NGẪU NHIÊN:
---
---   math.random() → trả về số thực trong [0.0, 1.0)
---   math.random(min, max) → trả về số nguyên trong [min, max]
---
---   Công thức tạo góc ngẫu nhiên hướng XUỐNG DƯỚI:
---   randomAngle = math.random() × π + (π/2) - 0.5
---
---   Giải thích:
---     math.random() × π      → góc ngẫu nhiên trong [0, π] (nửa dưới vòng tròn)
---     + π/2 - 0.5            → dịch chuyển vùng góc về xung quanh hướng thẳng xuống
---     Kết quả: đạn chủ yếu rơi xuống, hơi lệch trái phải ngẫu nhiên
+--   manager          : Trình quản lý đạn
+--   x, y             : Tọa độ điểm bắn
+--   count            : Số viên đạn
+--   speedMin/speedMax: Khoảng tốc độ ngẫu nhiên [speedMin, speedMax] (pixel/giây)
+--   properties       : Bảng tùy chọn – mọi props của Bullet đều dùng được, thêm:
+--     bounceCount : (tùy chọn) số lần nảy → BẬT chế độ bouncing
+--     lifetime    : thời gian sống nếu có bouncing    (mặc định 6.0)
+--     restitution : hệ số mất tốc khi nảy             (mặc định 1.0)
+--     screenW/H   : kích thước vùng nảy (pixel)       (mặc định SCREEN_W/H)
 -- ============================================================
 function BulletPatterns.scatter(manager, x, y, count, speedMin, speedMax, properties)
+    local props = properties or {}
+
+    -- Chỉ cần có bounceCount trong props là bật chế độ nảy tường.
+    -- nil = không truyền vào = chế độ bình thường, không nảy.
+    local wantBounce = (props.bounceCount ~= nil)
 
     for i = 1, count do
-
-        -- Tạo góc ngẫu nhiên trong vùng hướng xuống dưới
-        -- math.random() ∈ [0, 1) → nhân π để ra góc trong [0, π]
-        -- Cộng thêm offset (π/2 - 0.5) để lệch về phía dưới màn hình
+        -- Góc ngẫu nhiên hướng xuống (xem giải thích toán học ở header trên)
         local randomAngle = math.random() * math.pi + (math.pi / 2) - 0.5
 
-        -- Tạo tốc độ ngẫu nhiên trong khoảng [speedMin, speedMax]
-        -- math.random(a, b) trả về số NGUYÊN ngẫu nhiên
+        -- Tốc độ ngẫu nhiên trong [speedMin, speedMax]
         local randomSpeed = math.random(speedMin, speedMax)
 
-        local bullet = Bullet(x, y, randomAngle, randomSpeed, properties)
+        local bullet = Bullet(x, y, randomAngle, randomSpeed, props)
+
+        -- Nếu muốn nảy: gắn thêm logic qua helper dùng chung.
+        -- Nếu không:    đạn hoạt động y hệt code cũ, không thay đổi gì.
+        if wantBounce then
+            _applyBounce(bullet, props)
+        end
+
         manager:add(bullet)
     end
 end
 
 
+-- ============================================================
+-- 7. BOUNCING SPREAD – Bắn chùm đạn nảy tường (rút gọn)
+-- ============================================================
+-- Logic nảy tường đã được chuyển vào _applyBounce dùng chung.
+-- Hàm này chỉ còn lo tính toán góc chùm và tạo đạn.
+--
+-- TOÁN HỌC – Phân bổ góc chùm đều:
+--   baseAngle  = atan2(Δy, Δx)            → hướng thẳng tới mục tiêu
+--   startAngle = baseAngle − spreadAngle/2 → viên ngoài cùng trái
+--   angleStep  = spreadAngle / (count − 1) → bước góc giữa 2 viên liên tiếp
+--   angle[i]   = startAngle + (i−1) × angleStep
+-- ============================================================
+function BulletPatterns.bouncingSpread(manager, x, y, targetX, targetY, count, spreadAngle, speed, properties)
+    local props = properties or {}
+
+    local baseAngle  = math.atan2(targetY - y, targetX - x)
+    local startAngle = baseAngle - (spreadAngle / 2)
+    -- Nếu count = 1: chia 1 thay vì 0 → viên duy nhất bắn thẳng baseAngle
+    local angleStep  = spreadAngle / (count > 1 and (count - 1) or 1)
+
+    for i = 1, count do
+        local angle  = startAngle + (i - 1) * angleStep
+        local bullet = Bullet(x, y, angle, speed, props)
+
+        -- Gắn logic nảy tường qua helper dùng chung với scatter.
+        -- props.bounceCount điều khiển số lần nảy (truyền từ DemonKing.lua).
+        _applyBounce(bullet, props)
+
+        manager:add(bullet)
+    end
+end
 -- ============================================================
 -- 4. RAIN – Mưa đạn rơi từ trên xuống (trải đều theo chiều ngang)
 -- ============================================================
@@ -306,264 +445,6 @@ function BulletPatterns.spiralPulse(manager, x, y, arms, currentAngle, speed, pr
         local bullet = Bullet(x, y, angle, speed, properties)
         manager:add(bullet)
     end
-end
-
--- ============================================================
--- 6. PINCER – Bắn gọng kìm (2 viên hội tụ về Player)
--- ============================================================
--- LOVE2D 11.4 | Window: 800×600 | VSync: 60fps
--- ============================================================
-
--- ── Hằng số màn hình lấy từ conf.lua ──────────────────────
--- Khai báo 1 lần ở module level, dùng chung toàn file.
--- Không hardcode trong từng hàm để dễ thay đổi sau này.
-local SCREEN_W = 800
-local SCREEN_H = 600
-
-function BulletPatterns.pincer(manager, x, y, targetX, targetY, speed, properties)
-
-    local props       = properties or {}
-    local bounceMax   = props.bounceMax   or 3
-    local lifetime    = props.lifetime    or 6.0
-    local spreadWorld = props.spreadWorld or 100
-    local screenW     = props.screenW     or SCREEN_W
-    local screenH     = props.screenH     or SCREEN_H
-
-    -- ── [VẬT LÝ 1] Khai báo TRƯỚC mọi điểm gọi ─────────────
-    --
-    --  Local function trong Lua chỉ visible từ dòng khai báo TRỞ XUỐNG.
-    --  Quy tắc: định nghĩa helper trước → dùng sau, không bao giờ ngược lại.
-    --
-    --  vx = cos(θ) * speed  |  vy = sin(θ) * speed
-    --  Từ speed scalar + góc θ → vector vận tốc 2D, |v⃗| = speed ✓
-    --
-    local function makeBounceProps(angle)
-        local p = {}
-        for k, v in pairs(props) do p[k] = v end  -- shallow copy
-
-        p.isBounce    = true
-        p.bounceLeft  = bounceMax
-        p.lifetime    = lifetime
-        p.screenW     = screenW
-        p.screenH     = screenH
-        p.restitution = props.restitution or 1.0
-
-        -- [VẬT LÝ 1] Phân tích vận tốc: tích vô hướng speed lên unit vector góc θ
-        p.vx = math.cos(angle) * speed
-        p.vy = math.sin(angle) * speed
-
-        return p
-    end
-
-    -- ── [TOÁN 1] Vector hướng và chuẩn hóa ──────────────────
-    --
-    --  d⃗ = (targetX-x, targetY-y),  |d⃗| = √(dx²+dy²)
-    --  û  = d⃗ / |d⃗|   →  |û| = 1  (chuẩn hóa)
-    --
-    local dx   = targetX - x
-    local dy   = targetY - y
-    local dist = math.sqrt(dx * dx + dy * dy)
-
-    -- Edge case: Boss trùng Player
-    -- Fallback gọi makeBounceProps ở đây → ✓ đã được định nghĩa phía trên
-    if dist < 1e-4 then
-        manager:add(Bullet(x, y, -math.pi / 2, speed, makeBounceProps(-math.pi / 2)))
-        manager:add(Bullet(x, y,  math.pi / 2, speed, makeBounceProps( math.pi / 2)))
-        return
-    end
-
-    local ux = dx / dist
-    local uy = dy / dist
-
-    -- ── [TOÁN 2] Vector vuông góc (Perpendicular) ────────────
-    --
-    --  perp(û) = (-uy, ux)  →  xoay 90° CCW
-    --  Kiểm tra: û · p⃗ = ux(-uy) + uy(ux) = 0 ✓
-    --  Độ dài:   |p⃗| = √(uy²+ux²) = 1 ✓  (không cần chuẩn hóa lại)
-    --
-    local px = -uy
-    local py =  ux
-
-    -- ── [TOÁN 3] Điểm nhắm đối xứng qua Player ──────────────
-    --
-    --  aimLeft  = P + p⃗ * spreadWorld
-    --  aimRight = P - p⃗ * spreadWorld
-    --  → 2 điểm cách Player đúng spreadWorld px về 2 phía ✓
-    --
-    local aimLeftX  = targetX + px * spreadWorld
-    local aimLeftY  = targetY + py * spreadWorld
-    local aimRightX = targetX - px * spreadWorld
-    local aimRightY = targetY - py * spreadWorld
-
-    -- ── [TOÁN 4] Góc bắn (atan2) ─────────────────────────────
-    --
-    --  math.atan(y, x) = atan2 → θ ∈ (-π, π]
-    --  An toàn với dx=0, đúng mọi góc phần tư.
-    --
-    local angleLeft  = math.atan(aimLeftY  - y, aimLeftX  - x)
-    local angleRight = math.atan(aimRightY - y, aimRightX - x)
-
-    manager:add(Bullet(x, y, angleLeft,  speed, makeBounceProps(angleLeft)))
-    manager:add(Bullet(x, y, angleRight, speed, makeBounceProps(angleRight)))
-end
--- ============================================================
--- Bullet:updateBounce(dt)
--- Gọi trong Bullet:update(dt) khi props.isBounce == true.
--- Đảm nhận TOÀN BỘ di chuyển (thay thế logic move thông thường).
--- ============================================================
-function Bullet:updateBounce(dt)
-    local p = self.props
-    if not p or not p.isBounce then return end
-
-    -- ══════════════════════════════════════════════════════════════════════
-    -- [THIẾT KẾ] KIỂM TRA LIFETIME TRƯỚC KHI DI CHUYỂN
-    -- ══════════════════════════════════════════════════════════════════════
-    --
-    --  Thứ tự: kiểm tra lifetime → di chuyển → kiểm tra bounce.
-    --  Không làm ngược lại vì:
-    --    Nếu di chuyển trước rồi mới kiểm tra lifetime:
-    --    Đạn có thể xuyên ra ngoài rìa 1 frame cuối trước khi bị xóa
-    --    → gây visual artifact (đạn "nhảy" ra ngoài màn hình).
-    --
-    p.lifetime = p.lifetime - dt
-    if p.lifetime <= 0 then
-        self.alive = false
-        return   -- dừng ngay, không di chuyển thêm
-    end
-
-    -- ══════════════════════════════════════════════════════════════════════
-    -- [VẬT LÝ 2] TÍCH PHÂN EULER TIẾN (Forward Euler Integration)
-    -- ══════════════════════════════════════════════════════════════════════
-    --
-    --  Phương trình chuyển động đều (gia tốc = 0):
-    --    x(t+dt) = x(t) + vx * dt
-    --    y(t+dt) = y(t) + vy * dt
-    --
-    --  Sai số tích lũy mỗi bước: O(dt²) → với vsync 60fps (dt ≈ 1/60 ≈ 0.0167s)
-    --  sai số mỗi bước ≈ 0.000278 — hoàn toàn không đáng kể cho bullet hell.
-    --
-    --  Lưu ý LOVE2D + VSync:
-    --    vsync = 1 trong conf.lua → dt ≈ 1/60s ổn định.
-    --    Nhưng KHÔNG dùng dt cố định 1/60 trong code — luôn dùng dt thật
-    --    vì VSync không đảm bảo tuyệt đối (resize window, alt-tab, v.v.)
-    --
-    self.x = self.x + p.vx * dt
-    self.y = self.y + p.vy * dt
-
-    -- ══════════════════════════════════════════════════════════════════════
-    -- [VẬT LÝ 3] PHẢN XẠ GƯƠNG TẠI AABB (Specular Reflection on AABB)
-    -- ══════════════════════════════════════════════════════════════════════
-    --
-    --  Định luật phản xạ tổng quát:
-    --    v⃗' = v⃗ - 2(v⃗ · n̂)n̂     (n̂ = pháp tuyến đơn vị của bề mặt)
-    --
-    --  Với màn hình AABB (hình chữ nhật căn trục), pháp tuyến đơn giản:
-    --
-    --    Rìa TRÁI  (x = 0)       : n̂ = (+1,  0)
-    --    Rìa PHẢI  (x = screenW) : n̂ = (-1,  0)
-    --    Rìa TRÊN  (y = 0)       : n̂ = ( 0, +1)
-    --    Rìa DƯỚI  (y = screenH) : n̂ = ( 0, -1)
-    --
-    --  Áp dụng công thức → chỉ đảo dấu thành phần vuông góc với rìa:
-    --    Rìa trái/phải : v⃗' = (-vx,  vy)   [đảo vx, giữ vy]
-    --    Rìa trên/dưới : v⃗' = ( vx, -vy)   [giữ vx, đảo vy]
-    --
-    --  ── Tại sao dùng math.abs() thay vì đảo dấu trực tiếp? ──
-    --
-    --    Với vsync 60fps (dt ≈ 0.0167s) và speed = 200px/s:
-    --    Di chuyển mỗi frame = 200 * 0.0167 ≈ 3.3px
-    --    → Đạn có thể xuyên vào rìa tối đa 3.3px trước khi được phát hiện.
-    --
-    --    Nếu lag đột ngột (alt-tab, GC) → dt có thể = 0.1s:
-    --    Di chuyển = 200 * 0.1 = 20px vào trong rìa.
-    --    Dùng -vx: nếu vx đã âm (đang bay ra) → -(-) = dương → đảo SAI ✗
-    --    Dùng math.abs(): luôn đảm bảo đúng chiều bất kể dt lớn ✓
-    --
-    --  ── Kỹ thuật MIRROR POSITION ──
-    --
-    --    Mục đích: đẩy đạn ra khỏi rìa ngay trong cùng frame.
-    --
-    --    Rìa trái (x < 0):
-    --      Toán: x_new = -x_old  (phản xạ qua x=0)
-    --      VD: x = -7 → x_new = 7  ✓
-    --
-    --    Rìa phải (x > W):
-    --      Toán: x_new = 2W - x_old  (phản xạ qua x=W)
-    --      VD: x = 807, W = 800 → x_new = 1600 - 807 = 793  ✓
-    --
-    --    Không mirror → frame sau: x = -7 + vx*dt → vẫn âm → đảo vx LẦN NỮA
-    --    → đạn kẹt ở rìa hoặc xuyên qua ✗
-    --
-    local bounced = false
-    local e = p.restitution   -- hệ số đàn hồi [VẬT LÝ 1]
-
-    -- Rìa TRÁI
-    if self.x < 0 then
-        self.x = -self.x                    -- mirror position
-        p.vx   = math.abs(p.vx) * e        -- phản xạ + restitution
-        bounced = true
-
-    -- Rìa PHẢI
-    elseif self.x > p.screenW then
-        self.x = 2 * p.screenW - self.x    -- mirror position
-        p.vx   = -math.abs(p.vx) * e       -- phản xạ + restitution
-        bounced = true
-    end
-
-    -- Rìa TRÊN (y=0 là đỉnh màn hình trong LOVE2D)
-    if self.y < 0 then
-        self.y = -self.y
-        p.vy   = math.abs(p.vy) * e
-        bounced = true
-
-    -- Rìa DƯỚI
-    elseif self.y > p.screenH then
-        self.y = 2 * p.screenH - self.y
-        p.vy   = -math.abs(p.vy) * e
-        bounced = true
-    end
-
-    -- ══════════════════════════════════════════════════════════════════════
-    -- [THIẾT KẾ] DUAL TERMINATION – Tại sao cần cả bounceLeft lẫn lifetime?
-    -- ══════════════════════════════════════════════════════════════════════
-    --
-    --  Trường hợp 1 – Đạn bay song song với rìa (góc ≈ 0° hoặc 90°):
-    --    vx ≈ speed, vy ≈ 0 → không bao giờ chạm rìa trên/dưới
-    --    → bounceLeft không bao giờ giảm → đạn sống mãi nếu không có lifetime. ✗
-    --
-    --  Trường hợp 2 – Đạn bounce góc cực nhỏ ở góc màn hình:
-    --    Bounce liên tục trong vùng nhỏ → bounceLeft cạn nhanh
-    --    → nhưng nếu không có lifetime, đạn "quẩn" quá lâu trước khi bounceLeft = 0. ✗
-    --
-    --  Kết hợp: lifetime là "bảo hiểm chính", bounceLeft là "giới hạn thứ cấp".
-    --  Với màn hình 800×600 và speed trung bình 150px/s:
-    --    Thời gian qua màn hình ≈ 800/150 ≈ 5.3s → lifetime = 6.0s hợp lý.
-    --    bounceMax = 3 → đạn nảy tối đa 3 lần → đủ để "đe dọa" player.
-    --
-    if bounced then
-        p.bounceLeft = p.bounceLeft - 1
-        if p.bounceLeft <= 0 then
-            self.alive = false
-        end
-    end
-
-    -- ══════════════════════════════════════════════════════════════════════
-    -- [CẢI THIỆN GỢI Ý] FADE OUT TRƯỚC KHI HỦY
-    -- ══════════════════════════════════════════════════════════════════════
-    --
-    --  Báo hiệu cho player biết đạn sắp biến mất → UX công bằng hơn.
-    --  Ngưỡng 0.5s cuối: đủ để player nhận ra nhưng không quá sớm.
-    --
-    --  Kích hoạt bằng cách bỏ comment đoạn dưới nếu Bullet có field .alpha:
-    --
-    --  local FADE_TIME = 0.5
-    --  if p.lifetime < FADE_TIME then
-    --      self.alpha = p.lifetime / FADE_TIME   -- 1.0 → 0.0 tuyến tính
-    --  end
-    --
-    --  Trong Bullet:draw():
-    --    love.graphics.setColor(r, g, b, self.alpha or 1.0)
-    --
 end
 
 -- ============================================================

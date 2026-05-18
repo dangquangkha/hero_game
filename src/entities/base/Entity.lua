@@ -155,13 +155,26 @@ end
 --- Trả về bounding box {left, top, right, bottom}.
 ---@return table
 function Entity:getBounds()
-    local hw = self.width  * 0.5
-    local hh = self.height * 0.5
+    -- Lấy chiều rộng (width) chia đôi để ra khoảng cách từ tâm đến cạnh trái/phải.
+    -- Nhân với 0.5 là một mẹo tối ưu tốc độ phổ biến thay vì dùng phép chia (/ 2).
+    local hw = self.width  * 0.5 
+    
+    -- Lấy chiều cao (height) chia đôi để ra khoảng cách từ tâm đến cạnh trên/dưới.
+    local hh = self.height * 0.5 
+
+    -- Trả về một bảng chứa 4 giới hạn
     return {
-        left   = self.x - hw,
-        top    = self.y - hh,
-        right  = self.x + hw,
-        bottom = self.y + hh,
+        -- Cạnh trái: Lấy tọa độ X của tâm lùi về bên trái một nửa chiều rộng
+        left   = self.x - hw,  
+        
+        -- Cạnh trên: Lấy tọa độ Y của tâm kéo lên trên một nửa chiều cao
+        top    = self.y - hh,  
+        
+        -- Cạnh phải: Lấy tọa độ X của tâm tiến về bên phải một nửa chiều rộng
+        right  = self.x + hw,  
+        
+        -- Cạnh dưới: Lấy tọa độ Y của tâm kéo xuống dưới một nửa chiều cao
+        bottom = self.y + hh,  
     }
 end
 

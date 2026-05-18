@@ -29,6 +29,7 @@ local PlayerAbilities = require 'src.entities.player.PlayerAbilities'
 local Vector2         = require 'src.utils.math.Vector2'
 local Collision       = require 'src.utils.math.Collision'
 local Easing          = require 'src.utils.math.Easing'
+local ScreenShake     = require 'src.effects.ScreenShake'
 
 local Player = class('Player', Actor)
 
@@ -138,6 +139,27 @@ function Player:initialize(x, y, combatManager, config)
     -- ── State machine ─────────────────────────────────────────
     self.stateMachine    = PlayerStates.new(self)
     self._stateMachine   = self.stateMachine   -- backref cho States.attacking
+
+    -- ── State machine hooks ────────────────────────────────────
+    self.stateMachine:on("onEnter", "hurt", function(p)
+        if p.abilities and p.abilities.comboTracker then
+            p.abilities.comboTracker:reset()
+        end
+        ScreenShake:shake(3, 0.15)
+        p._pendingHurt   = false
+        p._pendingAttack = false
+    end)
+
+    self.stateMachine:on("onEnter", "dying", function(p)
+        p._pendingAttack = false
+        if p.abilities and p.abilities.comboTracker then
+            p.abilities.comboTracker:reset()
+        end
+    end)
+
+    self.stateMachine:on("onEnter", "attacking", function(p)
+        -- Placeholder: AudioManager:playSFX("slash") khi sẵn sàng
+    end)
 
     -- ── Abilities ─────────────────────────────────────────────
     self.abilities       = PlayerAbilities.new(self)
@@ -660,9 +682,11 @@ function Player:drawDebug(full)
             self.abilities:getPowerLevel()),
         string.format("Score: %d  Graze: %d",
             self.score, self.grazeCount),
-        string.format("Combo: hit%d  Window: %.2fs",
-            self.abilities._comboHit,
-            self.abilities._comboWindowTimer),
+        string.format("Combo: %d/%d  Window: %.0f%%  Streak: %d",
+            self.abilities.comboTracker:getProgress().hit,
+            self.abilities.comboTracker:getProgress().maxHits,
+            self.abilities.comboTracker:getProgress().windowRatio * 100,
+            self.abilities.comboTracker:getProgress().streakCount),
         string.format("MeleeCD: %.2f  RangedCD: %.2f  ChargeRatio: %.0f%%",
             self.abilities._meleeCooldown,
             self.abilities._rangedCooldown,

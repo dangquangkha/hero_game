@@ -97,6 +97,12 @@ function DamageCalculator.calculate(rawDamage, attacker, defender)
         damage = DamageCalculator.applyDefense(damage, defender.stats.defense)
     end
 
+    -- Bước 2b: Weaken effect (nếu defender bị debuff weaken)
+    if defender and defender.statusEffects then
+        local mult = defender.statusEffects:getDamageReceivedMult()
+        damage = damage * mult
+    end
+
     -- Bước 3: Critical hit
     -- Chỉ tính khi attacker có stats.critChance
     if attacker and attacker.stats and attacker.stats.critChance then

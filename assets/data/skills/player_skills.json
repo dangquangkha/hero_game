@@ -19,7 +19,7 @@
       "input":       "mouse_left",
       "condition":   { "type": "always" },
 
-      "damage":      { "base": 35, "focusBonus": 15 },
+      "damage":      { "base": 350, "focusBonus": 150 },
       "_damage_note": "focusBonus cộng thêm khi player đang Focus (Shift). Total = base + focusBonus.",
 
       "cooldown":    0.35,
@@ -166,7 +166,7 @@
         "speed":       520,
         "lifetime":    0.55,
         "_lifetime":   "Giây. Projectile tự hủy sau thời gian này.",
-        "damage":      22,
+        "damage":      220,
         "pierce":      true,
         "_pierce":     "Xuyên qua tất cả enemy/boss, không dừng lại.",
         "color":       [0.4, 0.9, 1.0],

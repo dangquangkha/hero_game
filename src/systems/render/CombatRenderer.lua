@@ -64,19 +64,17 @@ end
 --  @param cm  CombatManager  — nguồn duy nhất để lấy entities
 -- ────────────────────────────────────────────────────────────
 
-function CombatRenderer:draw(cm)
-    -- Lấy entities qua accessor (không truy cập field trực tiếp)
+function CombatRenderer:drawWorld(cm)
     local player = cm:getPlayer()
     local boss   = cm:getBoss()
-    local bm     = cm.bulletManager   -- field public, Boss cũng dùng vậy
+    local bm     = cm.bulletManager
 
     -- ── Layer 1: Boss ─────────────────────────────────────────
-    -- Vẽ dưới cùng để đạn và player đè lên trên
     if self.showBoss and boss and not boss.isDead then
         boss:draw()
     end
 
-    -- ── Layer 2: Enemies (wave system, dùng sau) ──────────────
+    -- ── Layer 2: Enemies ──────────────────────────────────────
     if self.showEnemies then
         local enemies = cm:getEnemies()
         for _, enemy in ipairs(enemies) do
@@ -87,32 +85,32 @@ function CombatRenderer:draw(cm)
     end
 
     -- ── Layer 3: Bullets ──────────────────────────────────────
-    -- Vẽ trên boss nhưng dưới player
-    -- → Player dễ nhìn hitbox của mình, không bị đạn che lấp
     if self.showBullets and bm then
         bm:draw()
     end
 
     -- ── Layer 4: Player ───────────────────────────────────────
-    -- Luôn vẽ trên cùng để hitbox không bị đạn che
     if self.showPlayer and player and not player.isDead then
         player:draw()
     end
+    
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+function CombatRenderer:drawHUD(cm)
+    local player = cm:getPlayer()
+    local boss   = cm:getBoss()
 
     -- ── Layer 5: HUD (Player's own HUD) ───────────────────────
-    -- Lives, Bombs, Power, Score, Graze, Focus, Charge bar
-    -- Player:drawHUD() đã được viết sẵn và đầy đủ
     if self.showHUD and player then
         player:drawHUD(self.hudX, self.hudY)
     end
 
     -- ── Layer 6: Boss HP bar ───────────────────────────────────
-    -- Thanh máu boss ở góc trên cùng màn hình
     if self.showBossBar and boss and not boss.isDead then
         self:_drawBossBar(boss)
     end
 
-    -- Reset màu về trắng sau mỗi frame để không leak màu sang frame sau
     love.graphics.setColor(1, 1, 1, 1)
 end
 

@@ -33,7 +33,7 @@ function PlayerAbilities.new(player)
     ab._ss        = ss
 
     -- Cấp độ sức mạnh
-    ab.powerLevel = 1
+    ab.powerLevel = 4
 
     -- Khởi tạo 5 sub-classes độc lập theo OOP
     ab.trail  = TrailRenderer(ab._skillData.trail.base)

@@ -88,9 +88,7 @@ end
 
 function CollisionSystem:_checkBulletVsPlayer(bullet, player)
     -- Phân loại theo tên class (middleclass cung cấp .class.name)
-    local bulletType = bullet.class and bullet.class.name or "Bullet"
-
-    if bulletType == "LaserBeam" then
+    if bullet.isLaser then
         return self:_checkLaserVsPlayer(bullet, player)
     else
         -- Bullet, HomingBullet → đều là hình tròn

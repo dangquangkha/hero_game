@@ -1,9 +1,14 @@
 Gamestate    = require 'libs.hump.gamestate'
 BattleScreen = require 'src.screens.BattleScreen'
+HitStop      = require 'src.effects.HitStop'
+FlashEffect  = require 'src.effects.FlashEffect'
+
 
 function love.update(dt)
     local status, err = pcall(function()
-        Gamestate.update(dt)
+        if not HitStop:update(dt) then
+            Gamestate.update(dt)
+        end
     end)
     if not status then
         print("\n[CRITICAL ERROR IN UPDATE]")
@@ -26,6 +31,8 @@ end
 function love.load()
     love.graphics.setDefaultFilter("nearest", "nearest")
     love.graphics.setBackgroundColor(0.05, 0.05, 0.08)
+    
+    FlashEffect:init()
 
     -- Vào thẳng BattleScreen
     Gamestate.switch(BattleScreen)

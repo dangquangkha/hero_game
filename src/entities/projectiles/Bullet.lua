@@ -33,6 +33,13 @@ function Bullet:initialize(x, y, angle, speed, properties)
     self.color = properties.color or {1, 1, 1}     -- Màu sắc mặc định là màu trắng
     self.shape = properties.shape or "circle"      -- Hình dáng: "circle" (tròn) hoặc "needle" (kim)
     
+    -- [BƯỚC 3.5] Giao diện Ghosting Trail
+    self.trail = {}
+    self.isAdditive = true -- Báo cho BulletManager vẽ đạn bằng Additive Blending
+    -- Texture mặc định là 64x64, tâm 32. Scale sao cho bằng radius.
+    self.glowScale = properties.glowScale or (self.radius * 2.5 / 32)
+    self.coreScale = properties.coreScale or (self.radius / 32)
+    
     -- [BƯỚC 4] Logic Danmaku tiêu chuẩn (Cơ chế di chuyển đặc biệt)
     self.delayTimer = properties.delay or 0        -- Thời gian chờ (đứng im nhấp nháy) trước khi bắn đi
     self.acceleration = properties.acceleration or 0 -- Gia tốc (đạn bay nhanh dần hoặc chậm dần)
@@ -63,37 +70,66 @@ function Bullet:update(dt)
     -- [BƯỚC 3] Gọi hàm update của lớp cha (Projectile)
     -- Thừa kế lại toàn bộ phép tính lượng giác (Cos, Sin) để di chuyển và tự hủy khi ra ngoài màn hình
     Projectile.update(self, dt)
+    
+    -- [BƯỚC 4] Ghi lại vị trí cho Ghosting Trail
+    table.insert(self.trail, 1, {x = self.x, y = self.y})
+    -- Xóa bóng mờ cũ nhất nếu vượt quá 5 vị trí
+    if #self.trail > 5 then
+        table.remove(self.trail)
+    end
 end
 
 --- Hàm vẽ viên đạn lên màn hình
-function Bullet:draw()
-    -- [BƯỚC 1] Xử lý màu sắc và hiệu ứng chớp sáng cảnh báo (Telegraph)
+function Bullet:draw(glowImg)
+    -- Nếu không có glowImg (đạn vẽ độc lập ngoài quản lý), xài cách cổ điển
+    if not glowImg then
+        self:_drawClassic()
+        return
+    end
+
+    local alphaMult = 1
     if self.delayTimer > 0 then
-        -- Công thức toán học dùng hàm Sin để tạo giá trị uốn lượn từ 0 đến 1
-        -- Giúp viên đạn chớp nháy mờ-rõ liên tục cực kỳ mượt mà
+        alphaMult = (math.sin(love.timer.getTime() * 20) + 1) / 2
+    end
+    
+    -- 1. Vẽ Ghosting Trail (Vệt bóng mờ phía sau)
+    -- Lặp ngược từ cuối mảng lên đầu để vẽ bóng cũ nhất dưới cùng
+    for i = #self.trail, 1, -1 do
+        local pos = self.trail[i]
+        local fraction = (#self.trail - i + 1) / #self.trail -- Mờ dần: 0.2, 0.4, 0.6, 0.8, 1.0
+        local tAlpha = 0.5 * fraction * alphaMult
+        local tScale = self.glowScale * (0.3 + 0.7 * fraction)
+        
+        love.graphics.setColor(self.color[1], self.color[2], self.color[3], tAlpha)
+        love.graphics.draw(glowImg, pos.x, pos.y, 0, tScale, tScale, 32, 32)
+    end
+    
+    -- 2. Vẽ Hào quang hiện tại (Glow)
+    love.graphics.setColor(self.color[1], self.color[2], self.color[3], 0.8 * alphaMult)
+    love.graphics.draw(glowImg, self.x, self.y, 0, self.glowScale, self.glowScale, 32, 32)
+    
+    -- 3. Vẽ Lõi sáng (Core) hiện tại bằng màu trắng đục
+    love.graphics.setColor(1, 1, 1, 1 * alphaMult)
+    love.graphics.draw(glowImg, self.x, self.y, 0, self.coreScale, self.coreScale, 32, 32)
+end
+
+function Bullet:_drawClassic()
+    if self.delayTimer > 0 then
         local alpha = (math.sin(love.timer.getTime() * 20) + 1) / 2
         love.graphics.setColor(self.color[1], self.color[2], self.color[3], alpha)
     else
-        -- Khi hết thời gian delay, đạn hiện rõ 100% màu sắc
         love.graphics.setColor(self.color)
     end
     
-    -- [BƯỚC 2] Vẽ hình dáng viên đạn
     if self.shape == "needle" then
-        -- Vẽ tia nhọn (Needle Dart)
-        love.graphics.push() -- Lưu gốc tọa độ
-        love.graphics.translate(self.x, self.y) -- Dời tâm vẽ về vị trí viên đạn
-        love.graphics.rotate(self.angle) -- Xoay mũi nhọn theo đúng hướng bay
-        
-        -- Vẽ một hình đa giác nhọn (hình thoi dẹt)
+        love.graphics.push()
+        love.graphics.translate(self.x, self.y)
+        love.graphics.rotate(self.angle)
         love.graphics.polygon("fill", -self.radius*2, 0, 0, -self.radius/2, self.radius*2, 0, 0, self.radius/2)
-        love.graphics.pop() -- Trả lại gốc tọa độ
+        love.graphics.pop()
     else
-        -- Mặc định là viên đạn tròn (Petal Orb)
         love.graphics.circle("fill", self.x, self.y, self.radius)
     end
-    
-    -- [BƯỚC 3] Reset màu về mặc định (Trắng hoàn toàn) để không làm lem màu các vật thể vẽ sau nó
     love.graphics.setColor(1, 1, 1, 1)
 end
 

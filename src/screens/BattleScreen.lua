@@ -34,6 +34,10 @@
 
 local Gamestate = require 'libs.hump.gamestate'
 local ScreenShake = require 'src.effects.ScreenShake'
+local ParticleManager = require 'src.effects.ParticleManager'
+local TimeManager = require 'src.systems.TimeManager'
+local AudioManager = require 'src.systems.AudioManager'
+
 
 local CombatManager  = require 'src.systems.combat.CombatManager'
 local CombatRenderer = require 'src.systems.render.CombatRenderer'
@@ -69,6 +73,8 @@ function BattleScreen:enter(prev, params)
 
     -- ── Bước 1: Tạo CombatManager (systems rỗng, chưa có entities) ──
     self.cm = CombatManager()
+    self.timeManager = TimeManager()
+    self.cm.timeManager = self.timeManager
 
     -- ── Bước 2: Tạo Player (nhận cm ref) ─────────────────────
     local playerX = W * 0.5
@@ -102,14 +108,17 @@ function BattleScreen:enter(prev, params)
         self._pendingScreen = "defeat"
     end)
 
-    -- PlayerHit: screen shake
+    -- PlayerHit: screen shake + hit stop
     self.cm:onPlayerHit(function(damage)
         ScreenShake:shake(2, 0.12)
+        if self.timeManager then
+            self.timeManager:hitStop(0.15) -- Dừng lâu hơn chút khi bị đánh trúng để tăng độ nghiêm trọng
+        end
     end)
 
-    -- Graze: SFX (khi có AudioManager)
+    -- Graze: SFX
     self.cm:onGraze(function(bullet)
-        -- TODO: AudioManager:playSFX("graze") khi tích hợp audio
+        AudioManager.getInstance():playSFX("graze", 0.6, 0.15)
     end)
 
     print("[BattleScreen] Initializing Renderer and DebugUI...")
@@ -118,12 +127,15 @@ function BattleScreen:enter(prev, params)
     
     self.renderer = CombatRenderer()
     self.debugUI  = DebugUI()
+
     print("[BattleScreen] enter() completed successfully.")
 
     -- ── State nội bộ ──────────────────────────────────────────
     self._endTimer      = nil   -- đếm ngược trước khi chuyển screen
     self._pendingScreen = nil   -- "victory" | "defeat"
     self._debugDrain    = false -- [SPACE] đang giữ để drain boss HP
+    
+    ParticleManager:clear()
 end
 
 -- ────────────────────────────────────────────────────────────
@@ -147,6 +159,7 @@ function BattleScreen:update(dt)
     -- ── Cập nhật toàn bộ combat logic ────────────────────────
     self.cm:update(dt)
     ScreenShake:update(dt)
+    ParticleManager:update(dt)
 
     -- ── Cập nhật DebugUI FPS counter ─────────────────────────
     self.debugUI:update(dt)
@@ -165,16 +178,19 @@ end
 -- ────────────────────────────────────────────────────────────
 
 function BattleScreen:draw()
-    -- Layer game: Boss → Bullets → Player → HUD → BossBar (Rung màn hình khi bị shake)
+    -- Layer game: Boss → Bullets → Player (bị rung bởi ScreenShake)
     ScreenShake:apply()
-    self.renderer:draw(self.cm)
+    self.renderer:drawWorld(self.cm)
+    ParticleManager:draw()
     ScreenShake:unapply()
 
-    -- Layer debug: overlay kỹ thuật (FPS, stats, hints)
-    -- Vẽ SAU renderer để đè lên trên cùng và KHÔNG bị shake
+    -- Layer UI: HUD → BossBar (không bị rung)
+    self.renderer:drawHUD(self.cm)
+
+    -- Layer debug
     self.debugUI:draw(self.cm)
 
-    -- Overlay khi battle kết thúc (fade text)
+    -- Overlay khi battle kết thúc
     self:_drawEndOverlay()
 end
 
@@ -219,6 +235,7 @@ function BattleScreen:leave()
     self.boss     = nil
     self.renderer = nil
     self.debugUI  = nil
+    self.timeManager = nil
 end
 
 -- ────────────────────────────────────────────────────────────

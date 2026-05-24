@@ -4,6 +4,8 @@ local class = require 'libs.middleclass.middleclass' -- Đảm bảo bạn đã 
 -- Import lớp cha Actor nếu có (nếu không thì Boss sẽ là lớp cơ sở)
 -- Import component quản lý phase
 local BossPhaseManager = require 'src.entities.bosses.BossPhaseManager'
+local ParticleManager = require 'src.effects.ParticleManager'
+local ScreenShake = require 'src.effects.ScreenShake'
 
 -- Khởi tạo class Boss (Lý tưởng nhất là nó kế thừa từ Actor.lua, nhưng ở đây ta dựng Base Boss)
 local Boss = class('Boss')
@@ -20,6 +22,7 @@ function Boss:initialize(x, y, combatManager, maxHp)
     
     -- Quản lý trạng thái
     self.state = "idle" -- "idle", "attacking", "transitioning"
+    self.flashTimer = 0
     
     -- Quản lý nhịp độ đánh
     self.attackCooldown = 2.0 -- Mặc định 2s
@@ -45,6 +48,10 @@ function Boss:update(dt)
     -- ]]
     
     self.phaseManager:update()
+    if self.flashTimer > 0 then
+        self.flashTimer = self.flashTimer - dt
+    end
+    
     if self.state == "transitioning" then return end
     
     self.attackTimer = self.attackTimer + dt
@@ -63,6 +70,13 @@ function Boss:takeDamage(amount)
     if self.isDead then return end
     
     self.hp = self.hp - amount
+    
+    -- Kích hoạt hiệu ứng trúng đòn
+    self.flashTimer = 0.05 -- Chớp trắng trong 50ms
+    ParticleManager:spawnHitParticles(self.x, self.y, 15, {0.9, 0.1, 0.2})
+    ScreenShake:shake(2.0, 0.1) -- Rung nhẹ màn hình
+    if HitStop then HitStop:stop(0.02) end -- Khựng hình 20ms
+    
     if self.hp <= 0 then
         self.hp = 0
         self.isDead = true

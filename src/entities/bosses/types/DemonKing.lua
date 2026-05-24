@@ -19,6 +19,8 @@ function DemonKing:initialize(x, y, combatManager)
     -- Trong DemonKing:initialize, thêm:
     self.burstQueue = {}  -- Hàng đợi các loạt bắn chờ thực hiện
     self.burstTimer = 0   -- Đồng hồ đếm xuống đến loạt tiếp theo
+    
+    self.phase2LaserTimer = 0 -- Khởi tạo ngay lập tức lúc đầu, hoặc dùng 3.0 để delay đợt đầu tiên
 end
 
 -- Thêm hàm helper vào DemonKing để lên lịch burst:
@@ -40,6 +42,15 @@ function DemonKing:update(dt)
         if burst.timer <= 0 then
             burst.action()                  -- Thực thi loạt bắn
             table.remove(self.burstQueue, i) -- Xóa khỏi hàng đợi
+        end
+    end
+    
+    -- Mưa Laser độc lập chạy xuyên suốt Phase 2
+    if self:getCurrentPhase() == 2 then
+        self.phase2LaserTimer = self.phase2LaserTimer - dt
+        if self.phase2LaserTimer <= 0 then
+            BulletPatterns.edgeLaserStorm(self.combatManager.bulletManager, self.combatManager.player)
+            self.phase2LaserTimer = 3.0 -- Lặp lại sau mỗi 3 giây
         end
     end
 end
@@ -245,11 +256,14 @@ function DemonKing:executePhase2Attacks(bManager, player)
     local idx = self.currentAttackIndex
     
     -- Ở Phase 2 (The Illusion), Boss bắt đầu dùng Laser và các đòn cắt góc
-    if idx == 1 then
+    if idx == 1 or idx == 4 then
         -- Laser Lotus: Quét ngang màn hình
-        BulletPatterns.spawnLaser(bManager, self, 0, 0, math.pi, {width = 40, telegraph = 1.0, duration = 2.5, sweepSpeed = 1.2, color = {1, 0.2, 0.5}})
+        BulletPatterns.spawnLaser(bManager, self, 0, 0, math.pi, {width = 40, telegraph = 1.0, duration = 2.5, sweepSpeed = -1.2, color = {1, 0.2, 0.5}})
+    elseif idx == 3 or idx == 6 then
+        -- Giant Vertical Laser: Bắn từ trên xuống, chiếm diện rộng
+        BulletPatterns.giantVerticalLaser(bManager, { telegraph = 1.5, duration = 1.0, color = {0.9, 0.1, 0.1} })
     else
-        -- Ví dụ thay thế cho Fractal Prism / Phantom Dagger
+        -- Nhịp 2 và 5: Tỏa vòng tròn đạn
         BulletPatterns.circleBurst(bManager, self.x, self.y, 24, 200, {radius = 4, color = {0.5, 0, 1}})
     end
 end
@@ -271,9 +285,17 @@ end
 
 function DemonKing:draw()
     -- Vẽ ngoại hình Boss
+    if self.flashTimer and self.flashTimer > 0 then
+        if FlashEffect then FlashEffect:apply(1.0, {1, 1, 1}) end
+    end
+    
     love.graphics.setColor(0.8, 0.1, 0.1)
     love.graphics.rectangle("fill", self.x - 30, self.y - 30, 60, 60)
     love.graphics.setColor(1, 1, 1)
+    
+    if self.flashTimer and self.flashTimer > 0 then
+        if FlashEffect then FlashEffect:unapply() end
+    end
 end
 
 return DemonKing

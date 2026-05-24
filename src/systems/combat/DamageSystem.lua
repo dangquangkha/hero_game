@@ -100,9 +100,11 @@ function DamageSystem:applyCollisions(collisions)
         target:takeDamage(final)
 
         -- Đạn tròn tự hủy sau khi chạm (Bullet/HomingBullet)
-        -- LaserBeam KHÔNG hủy — nó gây damage liên tục
+        -- Laser KHÔNG hủy — nó gây damage liên tục
         local bulletType = bullet.class and bullet.class.name or ""
-        if bulletType ~= "LaserBeam" and bullet.destroy then
+        local isLaser = (bulletType == "LaserBeam" or bulletType == "EdgeLaser" or bulletType == "GiantVerticalLaser")
+        
+        if not isLaser and bullet.destroy then
             bullet:destroy()
         end
 

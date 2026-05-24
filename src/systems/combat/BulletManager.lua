@@ -16,6 +16,26 @@ function BulletManager:initialize()
     -- [DEBUG] Tracking stats
     self._maxSeenCount = 0
     self._safetyCap = 2000 -- Giới hạn tối đa để tránh treo game
+    
+    -- [VISUAL REWORK] Tạo texture vầng hào quang (glow) dùng chung
+    -- Khởi tạo ở đây giúp tạo MỘT LẦN duy nhất để tiết kiệm bộ nhớ
+    self.glowImg = self:_createGlowTexture(64)
+end
+
+--- Hàm nội bộ: Tạo texture hào quang mờ dần ra viền
+function BulletManager:_createGlowTexture(size)
+    local data = love.image.newImageData(size, size)
+    local center = size / 2
+    for y = 0, size - 1 do
+        for x = 0, size - 1 do
+            local distance = math.sqrt((x - center)^2 + (y - center)^2)
+            local alpha = 1 - (distance / center)
+            if alpha < 0 then alpha = 0 end
+            alpha = alpha ^ 2
+            data:setPixel(x, y, 1, 1, 1, alpha)
+        end
+    end
+    return love.graphics.newImage(data)
 end
 
 --- Thêm đạn vào danh sách quản lý
@@ -72,7 +92,7 @@ end
 function BulletManager:checkCollision(projectile, player)
     
     -- TRƯỜNG HỢP A: Đối tượng là Laser (Kiểm tra va chạm dạng thanh dài)
-    if projectile.class.name == "LaserBeam" then
+    if projectile.isLaser then
         if projectile:isLethal() then -- Chỉ gây dame khi Laser đang ở trạng thái 'firing'
             
             -- Dùng toán học Vector để tính khoảng cách từ tâm Player đến tia Laser
@@ -117,12 +137,27 @@ function BulletManager:checkCollision(projectile, player)
     end
 end
 
---- Vẽ toàn bộ các thực thể bay
+--- Vẽ toàn bộ các thực thể bay theo 2 lượt (2-Pass Drawing) để tối ưu hóa Batching
 function BulletManager:draw()
-    -- Duyệt xuôi để vẽ đạn theo thứ tự được tạo ra
+    -- LƯỢT 1: Vẽ tất cả đạn cần hiệu ứng tỏa sáng (Additive)
+    love.graphics.setBlendMode("add")
     for i = 1, #self.projectiles do
-        self.projectiles[i]:draw()
+        if self.projectiles[i].isAdditive then
+            self.projectiles[i]:draw(self.glowImg)
+        end
     end
+    
+    -- LƯỢT 2: Vẽ các đạn không cần sáng chói (như đạn thường, laser không xài add)
+    love.graphics.setBlendMode("alpha")
+    for i = 1, #self.projectiles do
+        if not self.projectiles[i].isAdditive then
+            self.projectiles[i]:draw(self.glowImg)
+        end
+    end
+    
+    -- Reset về mặc định
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.setBlendMode("alpha")
 end
 
 --- Xóa sạch mọi viên đạn trên màn hình

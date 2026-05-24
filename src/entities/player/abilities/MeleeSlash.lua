@@ -13,9 +13,10 @@
 
 -- Thư viện OOP để tạo class trong Lua (Lua không có sẵn class).
 local class        = require 'libs.middleclass.middleclass'
-
--- Module kiểm tra va chạm — dùng cho cả hitbox hình cung (arc) lẫn hình tròn.
 local Collision    = require 'src.utils.math.Collision'
+local Easing       = require 'src.utils.math.Easing'
+local ComboTracker = require 'src.systems.combat.ComboTracker'
+local AudioManager = require 'src.systems.AudioManager'
 
 -- Module easing — dùng cho animation mượt (swing arc, flash fade,...).
 local Easing       = require 'src.utils.math.Easing'
@@ -197,13 +198,20 @@ function MeleeSlash:_doMeleeAttack(angle, scaling, targets)
     -- Nếu Focus: cộng thêm focusBonus (sát thương đơn mục tiêu tập trung hơn).
     local dmg     = player.isFocused and (dmgBase + base.damage.focusBonus) or dmgBase
 
-    -- === ÁP DAMAGE LÊN TỪNG MỤC TIÊU TRÚNG ĐÒN ===
+    -- === ÁP DAMAGE VÀ ĐẨY LÙI LÊN TỪNG MỤC TIÊU TRÚNG ĐÒN ===
     local didHit = false
     for _, hit in ipairs(targets) do
-        -- hit.entity: entity thực sự (enemy/boss)
-        -- Metadata { source, attacker } để entity có thể phân biệt nguồn damage
-        -- (ví dụ: áp hiệu ứng chảy máu chỉ khi source = "melee").
         hit.entity:takeDamage(dmg, { source = "melee", attacker = player })
+        
+        -- Tính toán vector đẩy lùi
+        local dx = hit.entity.x - player.x
+        local dy = hit.entity.y - player.y
+        local dist = math.sqrt(dx*dx + dy*dy)
+        if dist > 0.001 and hit.entity.applyKnockback then
+            local force = (base.impact_effect and base.impact_effect.knockbackForce) or 600
+            hit.entity:applyKnockback((dx/dist)*force, (dy/dist)*force)
+        end
+        
         didHit = true
     end
 
@@ -229,6 +237,8 @@ function MeleeSlash:_doMeleeAttack(angle, scaling, targets)
         arcAlpha   = player.isFocused and focus.arcAlpha or animCfg.arcAlpha,
         lineWidth  = animCfg.lineWidth or 2.5,
     })
+    
+    AudioManager.getInstance():playSFX("slash", 0.8, 0.2)
 
     -- === HIỆU ỨNG KHI TRÚNG ĐÒN ===
     -- Chỉ kích hoạt nếu thực sự có mục tiêu bị trúng (không waste effect khi chém gió).
@@ -244,8 +254,14 @@ function MeleeSlash:_doMeleeAttack(angle, scaling, targets)
         -- Guard fps > 0 tránh chia cho 0 nếu timer chưa sẵn sàng.
         local fps = love.timer.getFPS()
         if fps > 0 then
-            self.hitStopTimer = (imp.hitStopFrames or 2) / fps
+            local hitStopDur = (imp.hitStopFrames or 2) / fps
+            self.hitStopTimer = hitStopDur
+            if player.combatManager and player.combatManager.timeManager then
+                player.combatManager.timeManager:hitStop(hitStopDur)
+            end
         end
+        
+        AudioManager.getInstance():playSFX("hit", 1.0, 0.15)
     end
 
     -- === MỞ CỬA SỔ COMBO ===
@@ -334,10 +350,19 @@ function MeleeSlash:_doComboHit(scaling)
         )
     end
 
-    -- Áp damage lên từng target trúng đòn.
+    -- Áp damage và đẩy lùi lên từng target trúng đòn.
     local didHit = false
     for _, hit in ipairs(hitTargets) do
         hit.entity:takeDamage(dmg, { source = "melee_combo", attacker = player })
+        
+        local dx = hit.entity.x - player.x
+        local dy = hit.entity.y - player.y
+        local dist = math.sqrt(dx*dx + dy*dy)
+        if dist > 0.001 and hit.entity.applyKnockback then
+            local force = 800 -- Combo có lực đẩy mạnh hơn đòn thường
+            hit.entity:applyKnockback((dx/dist)*force, (dy/dist)*force)
+        end
+        
         didHit = true
     end
 
@@ -362,6 +387,8 @@ function MeleeSlash:_doComboHit(scaling)
         arcAlpha   = arcAlpha,
         lineWidth  = base.swing_animation.lineWidth or 2.5,
     })
+    
+    AudioManager.getInstance():playSFX("slash", 0.9, 0.2)
 
     -- === HIỆU ỨNG KHI TRÚNG ĐÒN COMBO ===
     if didHit then
@@ -372,7 +399,15 @@ function MeleeSlash:_doComboHit(scaling)
         self.impactFlashDuration = self.impactFlashTimer
 
         local fps = love.timer.getFPS()
-        if fps > 0 then self.hitStopTimer = (imp.hitStopFrames or 2) / fps end
+        if fps > 0 then 
+            local hitStopDur = (imp.hitStopFrames or 2) / fps
+            self.hitStopTimer = hitStopDur 
+            if player.combatManager and player.combatManager.timeManager then
+                player.combatManager.timeManager:hitStop(hitStopDur * 1.5) -- combo hit stop hơi lâu hơn chút
+            end
+        end
+        
+        AudioManager.getInstance():playSFX("hit", 1.0, 0.2)
 
         -- Screen shake chỉ ở một số hit combo đặc biệt (thường là hit cuối).
         -- Đọc cấu hình từ hitCfg — không phải mọi hit đều có shake.

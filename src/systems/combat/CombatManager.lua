@@ -79,19 +79,33 @@ function CombatManager:update(dt)
         print("[CombatManager] Heartbeat - Active Loop, Frame: " .. debugFrameCount)
     end
 
+    -- Sử dụng TimeManager nếu có
+    local scaledDt, unscaledDt = dt, dt
+    if self.timeManager then
+        scaledDt, unscaledDt = self.timeManager:update(dt)
+    end
+
     -- 1. Entities update
     if self.player then 
-        self.player:update(dt) 
+        -- Player luôn di chuyển mượt mà (dùng unscaledDt)
+        self.player:update(unscaledDt) 
     end
     
     if self.boss and not self.boss.isDead then 
-        self.boss:update(dt) 
+        self.boss:update(scaledDt) 
+    end
+
+    -- Update enemies
+    for _, e in ipairs(self.enemies) do
+        if not e.isDead then
+            e:update(scaledDt)
+        end
     end
 
     -- 2. Projectiles update
-    self.bulletManager:updateOnly(dt)
+    self.bulletManager:updateOnly(scaledDt)
 
-    -- 3. Collision checks
+    -- 3. Collision checks (với scaledDt, dù collision ko dùng dt nhưng logic tổng hợp cần đồng bộ)
     if self.player then
         local bossBullets = self.bulletManager:getProjectiles()
         local collisions, grazes = self.collisionSystem:checkAll(bossBullets, self.player)

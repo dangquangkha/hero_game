@@ -42,6 +42,12 @@ local HomingBullet = require 'src.entities.projectiles.HomingBullet'
 local LaserBeam    = require 'src.entities.projectiles.LaserBeam'
 -- LaserBeam: Tia laser, KHÔNG phải đạn bay – nó là một beam tồn tại theo thời gian
 
+local EdgeLaser    = require 'src.entities.projectiles.EdgeLaser'
+-- EdgeLaser: Laser phát ra từ viền màn hình
+
+local GiantVerticalLaser = require 'src.entities.projectiles.GiantVerticalLaser'
+-- GiantVerticalLaser: Laser khổng lồ bắn từ trên xuống chừa khoảng an toàn ở hai bên mép
+
 
 -- ============================================================
 -- GIẢI THÍCH THAM SỐ CHUNG (dùng xuyên suốt tất cả các hàm)
@@ -480,6 +486,70 @@ function BulletPatterns.spawnLaser(manager, sourceBoss, offsetX, offsetY, target
     manager:add(laser)
 end
 
+
+-- ============================================================
+-- 8. EDGE LASER STORM – Mưa laser từ viền màn hình
+-- ============================================================
+-- DÙNG CHO: Demon King (Phase 2)
+function BulletPatterns.edgeLaserStorm(manager, player)
+    local sw = love.graphics.getWidth()
+    local sh = love.graphics.getHeight()
+    
+    local numLasers = 20
+    
+    for i = 1, numLasers do
+        local edge = math.random(1, 4) -- 1: Top, 2: Right, 3: Bottom, 4: Left
+        local x, y = 0, 0
+        
+        if edge == 1 then
+            x = math.random(0, sw)
+            y = -10
+        elseif edge == 2 then
+            x = sw + 10
+            y = math.random(0, sh)
+        elseif edge == 3 then
+            x = math.random(0, sw)
+            y = sh + 10
+        else
+            x = -10
+            y = math.random(0, sh)
+        end
+        
+        local targetX, targetY = 0, 0
+        if i <= 2 then
+            -- 2 tia nhắm thẳng vào player
+            targetX, targetY = player.x, player.y
+        else
+            -- 18 tia nhắm ngẫu nhiên vào trong màn hình
+            targetX = math.random(0, sw)
+            targetY = math.random(0, sh)
+        end
+        
+        local angle = math.atan2(targetY - y, targetX - x)
+        
+        -- Gọi EdgeLaser
+        local laser = EdgeLaser(x, y, angle, { width = 15, telegraph = 1.0, duration = 1.5, color = {1, 0.2, 0.5} })
+        manager:add(laser)
+    end
+end
+
+-- ============================================================
+-- 9. GIANT VERTICAL LASER – Laser khổng lồ từ trên xuống
+-- ============================================================
+-- DÙNG CHO: Demon King (Phase 2)
+function BulletPatterns.giantVerticalLaser(manager, properties)
+    local sw = love.graphics.getWidth()
+    -- Tọa độ x = chính giữa màn hình, y = 0
+    local x = sw / 2
+    local y = 0
+    
+    -- Góc bắn = math.pi / 2 (bắn thẳng xuống)
+    local angle = math.pi / 2
+    
+    -- Tạo laser
+    local laser = GiantVerticalLaser(x, y, angle, properties)
+    manager:add(laser)
+end
 
 -- ============================================================
 -- EXPORT MODULE

@@ -168,6 +168,8 @@ function Player:initialize(x, y, combatManager, config)
     self._spriteColor    = { 0, 0.5, 1 }
     self._hitboxColor    = { 1, 0,   0 }
     self._grazeRings     = {}
+    self.scaleX          = 1.0
+    self.scaleY          = 1.0
 
     -- ── Debug ─────────────────────────────────────────────────
     self._debugMode      = false
@@ -204,6 +206,23 @@ function Player:update(dt)
     self.stateMachine:update(dt)
     self.abilities:update(dt)
     self:_updateGrazeRings(dt)
+
+    -- Tính toán Squash & Stretch dựa vào velocity
+    local speed = self.velocity:length()
+    local maxSpeed = DEFAULTS.SPEED_CAP
+    local stretchFactor = math.min(speed / maxSpeed, 1.0) * 0.3
+    
+    -- Khi di chuyển nhanh, hẹp lại và dài ra theo một số góc, nhưng đơn giản nhất là 
+    -- bóp méo nhẹ dựa vào vận tốc X và Y
+    local vxRatio = math.abs(self.velocity.x) / (speed + 0.001)
+    local vyRatio = math.abs(self.velocity.y) / (speed + 0.001)
+    
+    local targetScaleX = 1.0 + (vxRatio - vyRatio) * stretchFactor
+    local targetScaleY = 1.0 + (vyRatio - vxRatio) * stretchFactor
+    
+    -- Lerp mượt về scale mục tiêu
+    self.scaleX = self.scaleX + (targetScaleX - self.scaleX) * 15 * dt
+    self.scaleY = self.scaleY + (targetScaleY - self.scaleY) * 15 * dt
 
     -- Sync lives
     self.lives = self.hp
@@ -472,13 +491,20 @@ function Player:draw()
     -- Graze rings
     self:_drawGrazeRings()
 
-    -- Sprite (placeholder rectangle)
+    -- Sprite (placeholder rectangle) với Squash & Stretch
     local sc = self._spriteColor
     love.graphics.setColor(sc[1], sc[2], sc[3], 1)
+    
+    love.graphics.push()
+    love.graphics.translate(self.x, self.y)
+    love.graphics.scale(self.scaleX, self.scaleY)
+    
     love.graphics.rectangle("fill",
-        self.x - self.width  * 0.5,
-        self.y - self.height * 0.5,
+        -self.width  * 0.5,
+        -self.height * 0.5,
         self.width, self.height)
+        
+    love.graphics.pop()
 
     -- Hitbox dot (luôn hiện)
     love.graphics.setColor(

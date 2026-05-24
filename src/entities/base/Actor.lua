@@ -67,6 +67,11 @@ function Actor:initialize(x, y, maxHp, config)
     self._blinkInterval = 0.08   -- giây mỗi lần nháy
     self._blinkVisible  = true
 
+    -- ── Knockback (Đẩy lùi) ──────────────────────────────────
+    local Vector2 = require 'src.utils.math.Vector2'
+    self.knockbackVelocity = Vector2.new(0, 0)
+    self.knockbackFriction = 12.0 -- Hệ số ma sát giảm tốc
+
     -- ── Status Effects Component ─────────────────────────────
     self.statusEffects = StatusEffects()
 end
@@ -140,6 +145,26 @@ function Actor:update(dt)
         if self._deathTimer >= self.deathDelay then
             self:_completeDeath()
         end
+    end
+
+    -- ==========================================
+    -- 5. XỬ LÝ KNOCKBACK
+    -- ==========================================
+    if self.knockbackVelocity:length() > 0.1 then
+        self.x = self.x + self.knockbackVelocity.x * dt
+        self.y = self.y + self.knockbackVelocity.y * dt
+        
+        -- Clamp vào màn hình nếu cần thiết
+        local margin = 10
+        local W, H = love.graphics.getDimensions()
+        self.x = math.max(margin, math.min(W - margin, self.x))
+        self.y = math.max(margin, math.min(H - margin, self.y))
+
+        -- Giảm tốc độ (Friction)
+        local Vector2 = require 'src.utils.math.Vector2'
+        self.knockbackVelocity = Vector2.expLerp(self.knockbackVelocity, Vector2.zero(), self.knockbackFriction, dt)
+    else
+        self.knockbackVelocity:setXY(0, 0)
     end
 end
 
@@ -223,8 +248,13 @@ function Actor:heal(amount, options)
 end
 
 -- ────────────────────────────────────────────────────────────
---  STATUS EFFECTS HELPERS
+--  STATUS EFFECTS & KNOCKBACK HELPERS
 -- ────────────────────────────────────────────────────────────
+
+function Actor:applyKnockback(forceX, forceY)
+    self.knockbackVelocity.x = self.knockbackVelocity.x + forceX
+    self.knockbackVelocity.y = self.knockbackVelocity.y + forceY
+end
 
 function Actor:applyEffect(name, params)
     return self.statusEffects:apply(name, params)
